@@ -4,7 +4,5 @@
 # These names are just suggestions. It is fine to have your changes
 # reviewed by someone else.
 
-packages/* @ehesp @salakar @russellwheatley @Lyokone @TarekkMA
-website/* @ehesp
-docs/* @ehesp @salakar @russellwheatley @Lyokone
-.github/ @salakar @russellwheatley @Lyokone
+* @SwineTech-Inc/mobile
+
