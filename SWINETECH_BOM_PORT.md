@@ -31,13 +31,16 @@ doesn't compile, and macOS is missing the changes handler's source links (ENG-16
 of this line, builds none of those.
 
 **Non‑package change — CI Cloud Functions lockfile (ENG‑78):** `.github/workflows/scripts/functions/package-lock.json`
-pins `websocket-driver` ≥ 0.7.5 (CVE‑2026‑54466 / CVE‑2026‑54490); upstream still resolves 0.7.4. It lives
-outside `packages/`, so Step 1's added‑file listing won't surface it. Don't hand‑merge the lockfile — take the
-new baseline's copy and regenerate:
+pins patched versions upstream doesn't resolve yet: `websocket-driver` 0.8.3, `body-parser` 1.20.9 with `express` 4.22.3
+and `qs` 6.16.3, `@fastify/busboy` 3.2.7, `fast-xml-parser` 5.12.1, `protobufjs` 7.6.6, `proxy-addr` 2.0.8,
+`@grpc/grpc-js` 1.14.7 and `semver` 7.8.6. Dependabot can't open pull requests for files under `.github/workflows/`,
+so this lockfile is updated by hand. It lives outside `packages/`, so Step 1's added‑file listing won't surface it.
+Don't hand‑merge the lockfile: take the new baseline's copy and regenerate:
 ```bash
-cd .github/workflows/scripts/functions && npm update websocket-driver --package-lock-only
+cd .github/workflows/scripts/functions && npm update websocket-driver body-parser express qs @fastify/busboy \
+  fast-xml-parser protobufjs proxy-addr @grpc/grpc-js semver --package-lock-only --lockfile-version=2
 ```
-Drop this once upstream resolves ≥ 0.7.5 on its own.
+Drop a package from the list once upstream resolves a patched version on its own.
 
 **Non‑package change — e2e checks (ENG-1695):** `.github/workflows/e2e_tests_firestore.yaml` skips its
 `ios` and `macos` jobs on the fork (`github.repository_owner != 'SwineTech-Inc'`). On the fork both fail
