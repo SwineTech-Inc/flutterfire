@@ -21,13 +21,21 @@ with report.open('w') as f:
     if sys.argv[1] == 'twice' or mode == 'hang':
         print('Xcode build done.', flush=True)
         time.sleep(30)
-    if mode == 'launch-error':
-        print('Unable to start the app on the device')
+    if mode == 'cold':
+        print('Running Xcode build...', flush=True)
+        time.sleep(1.4)
+        print('Xcode build done.', flush=True)
+    if mode in ('launch-error', 'vm-timeout', 'build-error'):
+        if mode == 'build-error':
+            print('Failed to build iOS app')
+            print('Could not build the application for the simulator.')
+        print('Connecting to the VM Service timed out.' if mode == 'vm-timeout'
+              else 'Unable to start the app on the device.')
         emit('testDone', hidden=True, result='error', skipped=False)
         emit('done', success=False)
         sys.exit(1)
-    if mode == 'build-error':
-        sys.exit(1)
+    if mode == 'recovered':
+        emit('error', testID=3)
     emit('testDone', hidden=True, result='success', skipped=False)
     emit('testStart', test={'groupIDs': [2]})
     if mode == 'slow':
@@ -38,7 +46,7 @@ with report.open('w') as f:
         print('Unable to start the app on the device')
         emit('testDone', hidden=False, result='failure', skipped=False)
         sys.exit(1)
-    emit('testDone', hidden=False, result='success', skipped=mode=='skip')
+    emit('testDone', testID=3, hidden=False, result='success', skipped=mode=='skip')
     if mode != 'incomplete':
         emit('done', success=True)
     if mode == 'foreground':
@@ -58,12 +66,18 @@ class FirestoreIOS(unittest.TestCase):
                 self.assertIn('Xcode build done.', (logs / 'attempt-1.log').read_text())
 
     def test_launch_retry(self):
-        for mode in ['hang', 'launch-error']:
+        for mode in ['hang', 'launch-error', 'vm-timeout']:
             with self.subTest(mode=mode):
                 self.check_run(mode, 0, attempts=2)
 
     def test_active_tests_can_outlive_launch_deadline(self):
         self.check_run('slow', 0)
+
+    def test_cold_build_can_outlive_launch_deadline(self):
+        self.check_run('cold', 0)
+
+    def test_flutter_retry_can_recover(self):
+        self.check_run('recovered', 0)
 
     def test_launch_retries_only_once(self):
         self.check_run('twice', 1, attempts=2)

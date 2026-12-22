@@ -13,6 +13,7 @@ def report_state(report):
     """Return (started, failed, passed, complete) from the Dart JSON reporter."""
     started = failed = complete = False
     passed = 0
+    errors = set()
     if not report.exists():
         return started, failed, passed, complete
 
@@ -26,15 +27,33 @@ def report_state(report):
                 # The synthetic suite-loading test has no groups.
                 started = True
             elif kind == "testDone":
+                # Dart can recover an earlier error via a per-test retry.
+                errors.discard(event.get("testID"))
                 if event["result"] != "success":
                     failed = True
                 elif not event["hidden"] and not event["skipped"]:
                     passed += 1
             elif kind == "error":
-                failed = True
+                errors.add(event["testID"])
             elif kind == "done":
                 complete = event["success"] is True
-    return started, failed, passed, complete
+    return started, failed or bool(errors), passed, complete
+
+
+def capture_simulator(logs, attempt):
+    simulator = os.environ.get("SIMULATOR")
+    if not simulator:
+        return
+    path = logs / f"attempt-{attempt}-simulator.log"
+    try:
+        with path.open("w") as output:
+            subprocess.run(
+                ["xcrun", "simctl", "spawn", simulator, "log", "show", "--last", "5m",
+                 "--style", "compact", "--predicate", 'process == "Runner"'],
+                stdout=output, stderr=subprocess.STDOUT, timeout=15,
+            )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"Simulator diagnostics unavailable: {error}")
 
 
 def stop_group(proc):
@@ -59,7 +78,8 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
         if begin >= deadline:
             break
         print(f"iOS attempt {attempt} starting, {deadline - begin:.0f}s remaining")
-        started = timed_out = False
+        started = timed_out = built = False
+        launch_deadline = begin + launch_seconds
         # A regular file avoids waiting for a pipe inherited by simulator tools.
         with output.open("x") as log:
             proc = subprocess.Popen(
@@ -71,7 +91,15 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
                     if not started and report_state(report)[0]:
                         started = True
                         print(f"Test execution started after {time.monotonic() - begin:.1f}s")
-                    limit = deadline if started else min(deadline, begin + launch_seconds)
+                    if not started and not built:
+                        # Flutter builds again, even after the workflow's prebuild.
+                        console = output.read_text(errors="replace")
+                        if "Xcode build done." in console:
+                            built = True
+                            launch_deadline = time.monotonic() + launch_seconds
+                        elif "Running Xcode build" in console:
+                            launch_deadline = deadline
+                    limit = deadline if started else min(deadline, launch_deadline)
                     remaining = limit - time.monotonic()
                     if remaining <= 0:
                         timed_out = True
@@ -85,6 +113,8 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
                     stop_group(proc)
                     proc.wait()
 
+        console = output.read_text(errors="replace")
+        print(console)
         started, failed, passed, complete = report_state(report)
         print(f"Attempt {attempt} took {time.monotonic() - begin:.1f}s, exit={proc.returncode}, "
               f"started={started}, timed_out={timed_out}, passed={passed}, "
@@ -94,10 +124,15 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
         if started or complete or passed:
             break
         # An explicit device launch failure may itself fail the hidden loading test.
-        launch_error = "Unable to start the app on the device" in output.read_text(errors="replace")
+        if ("Could not build the application for the simulator" in console
+                or "Failed to build iOS app" in console):
+            break
+        launch_error = ("Unable to start the app on the device" in console
+                        or "Connecting to the VM Service timed out" in console)
         if not launch_error and (failed or not timed_out):
             break
-        if attempt == 1:
+        capture_simulator(logs, attempt)
+        if attempt == 1 and time.monotonic() < deadline:
             print("No test started. Retrying launch once on the booted simulator.")
     return 1
 

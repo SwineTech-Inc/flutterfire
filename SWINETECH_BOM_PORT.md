@@ -55,10 +55,11 @@ published ones. Two workflows do this:
   push or reopen. Adding or removing a label alone does not trigger a run. The normal path filters still apply.
   Remove the label to return to mobile-only checks on the next run. The fork skips these three jobs on non-PR
   runs. Other repository owners keep the upstream platform selection.
-- **Firestore iOS on the fork.** Allow five minutes for the simulator to start a real test, then retry a stuck
-  launch once. Both attempts share 15 minutes. A test failure or incomplete suite fails the check. For diagnosis,
+- **Firestore iOS on the fork.** Allow five minutes to start a real test, pausing for Xcode and restarting
+  the timer when the build completes. Retry a stalled launch once. Both attempts, including builds, share
+  15 minutes. A test failure or incomplete suite fails the check. For diagnosis,
   download the `firestore-ios-<run attempt>` artifact within seven days. It contains a console log and the Flutter
-  JSON report for each attempt that produced one.
+  JSON report for each attempt that produced one, plus available simulator logs for launch failures.
 
 Carry all of these forward. Edits to upstream files are marked with a `SwineTech:` comment, except where the table
 says otherwise.
@@ -69,7 +70,7 @@ says otherwise.
 | `.github/workflows/scripts/fetch-fork-firestore.sh` | New file. Downloads the fork's Android Firestore library and checks its hashes (Step 2b). |
 | `.github/workflows/e2e_tests_firestore.yaml` | The Flutter pins, `fork-firestore: true` on `android`, the owner check for `fork-firestore` on `ios`, the `firestore-extended` guards on macOS and both web jobs, the `windows` skip, and `packages/_flutterfire_internals/**` in both path filters. |
 | `.github/workflows/reusable_e2e_android.yaml` | The `fork-firestore` input and the steps that use it. |
-| `.github/workflows/reusable_e2e_ios.yaml` | Keep the default-off `fork-firestore` input, shorter emulator test step, runner selection and diagnostic upload. |
+| `.github/workflows/reusable_e2e_ios.yaml` | Keep the default-off `fork-firestore` input, shorter emulator test step, Python command and diagnostic upload. |
 | `.github/workflows/scripts/firestore_ios.py` and `test_firestore_ios.py` | Run `python3 -m unittest test_firestore_ios.py` in that directory to check launch retries and verdicts. |
 | `.github/workflows/reusable_e2e_changes.yaml` | `packages/_flutterfire_internals/**` in the shared filter, and the package's `ios/**` in the macOS filter. |
 | `packages/cloud_firestore/cloud_firestore/example/pubspec.yaml` and `pipeline_example/pubspec.yaml` beside it | Local paths (Step 7). |
@@ -162,7 +163,7 @@ For 4.16.1 these were 10 files: 2 Android (`streamhandler/QuerySnapshotChangesSt
 For 5.1.0 the listing gives 13 files: 1 Android, 2 iOS, 2 macOS links, 3 Dart, 3 Android unit tests and 2 Dart test
 files. The macOS links must stay symlinks: `git ls-files -s` shows mode `120000` for them.
 
-The listing covers only `packages/`. Copy the two new files under `.github/workflows/` from §1 the same way, and this
+The listing covers only `packages/`. Copy all new files under `.github/workflows/` from §1 the same way, and this
 runbook.
 
 ### Step 2 — Hand‑apply the MODIFIED‑file edits, then rename `Pigeon*` → `Internal*`
