@@ -4,6 +4,7 @@
 // BSD-style license that can be found in the LICENSE file.
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore_platform_interface/cloud_firestore_platform_interface.dart';
 
@@ -106,6 +107,37 @@ class MethodChannelWriteBatch extends WriteBatchPlatform {
   // Used for debugging/crashlytics purposes
   @override
   List<InternalTransactionCommand> getBatchData() {
-    return _writes;
+    // SwineTech: a detached copy, so callers cannot change what [commit] sends.
+    return _writes.map((write) {
+      final option = write.option;
+      return InternalTransactionCommand(
+        type: write.type,
+        path: write.path,
+        data: _copyValue(write.data) as Map<Object?, Object?>?,
+        option: option == null
+            ? null
+            : InternalDocumentOption(
+                merge: option.merge,
+                mergeFields:
+                    option.mergeFields?.map((e) => e?.toList()).toList(),
+              ),
+      );
+    }).toList();
   }
+}
+
+/// SwineTech: copies nested maps and lists for
+/// [MethodChannelWriteBatch.getBatchData]. Other values are returned as is,
+/// including [TypedData], because [Uint8List] is also a [List].
+Object? _copyValue(Object? value) {
+  if (value is TypedData) return value;
+  if (value is Map) {
+    return <Object?, Object?>{
+      for (final entry in value.entries) entry.key: _copyValue(entry.value),
+    };
+  }
+  if (value is List) {
+    return <Object?>[for (final item in value) _copyValue(item)];
+  }
+  return value;
 }
