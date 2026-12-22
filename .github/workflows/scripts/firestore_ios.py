@@ -70,7 +70,7 @@ def stop_group(proc):
         pass
 
 
-def run(command, logs, launch_seconds=300, budget_seconds=900):
+def run(command, logs, launch_seconds=480, budget_seconds=1200):
     deadline = time.monotonic() + budget_seconds
     for attempt in (1, 2):
         report = logs / f"attempt-{attempt}.json"
@@ -79,8 +79,10 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
         if begin >= deadline:
             break
         print(f"iOS attempt {attempt} starting, {deadline - begin:.0f}s remaining")
-        started = timed_out = built = stalled = False
-        launch_deadline = begin + launch_seconds
+        # Reserve the remaining time for the retry, including its Xcode build.
+        # Flutter's JSON test events are independent of SDK progress messages.
+        started = timed_out = False
+        limit = min(deadline, begin + launch_seconds) if attempt == 1 else deadline
         # A regular file avoids waiting for a pipe inherited by simulator tools.
         with output.open("x") as log:
             proc = subprocess.Popen(
@@ -92,21 +94,9 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
                     if not started and report_state(report)[0]:
                         started = True
                         print(f"Test execution started after {time.monotonic() - begin:.1f}s")
-                    if not started and not built:
-                        # Flutter builds again, even after the workflow's prebuild.
-                        console = output.read_text(errors="replace")
-                        if "Xcode build done." in console:
-                            built = True
-                            launch_deadline = time.monotonic() + launch_seconds
-                        elif ("Running Xcode build" in console
-                              or "Xcode is fetching Swift Package Manager dependencies" in console):
-                            launch_deadline = deadline
-                    limit = deadline if started else min(deadline, launch_deadline)
+                        limit = deadline
                     remaining = limit - time.monotonic()
                     if remaining <= 0:
-                        # SIGTERM can flush an empty "done" event while loading.
-                        # Only retry if the report was idle before termination.
-                        stalled = not any(report_state(report))
                         timed_out = True
                         break
                     try:
@@ -120,26 +110,16 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
 
         console = output.read_text(errors="replace")
         print(console)
-        started, failed, passed, complete = report_state(report)
+        # A SIGTERM during suite loading can flush an empty "done" event.
+        # Once a real test starts, even a late failure must remain a failure.
+        reported_start, failed, passed, complete = report_state(report)
+        started = started or reported_start
         print(f"Attempt {attempt} took {time.monotonic() - begin:.1f}s, exit={proc.returncode}, "
               f"started={started}, timed_out={timed_out}, passed={passed}, "
               f"failed={failed}, complete={complete}")
         if not timed_out and proc.returncode == 0 and started and complete and passed and not failed:
             return 0
-        if started or passed or (complete and not stalled):
-            break
-        # An explicit device launch failure may itself fail the hidden loading test.
-        # Match the prebuild's exception for the Swift package resolution race.
-        spm_race = "Could not resolve package dependencies" in console
-        if not spm_race and any(message in console for message in (
-            "Could not build the application for the simulator",
-            "Could not find the built application bundle",
-            "Failed to build iOS app",
-        )):
-            break
-        launch_error = ("Unable to start the app on the device" in console
-                        or "Connecting to the VM Service timed out" in console)
-        if not (launch_error or spm_race or stalled):
+        if started or passed:
             break
         capture_simulator(logs, attempt)
         if attempt == 1 and time.monotonic() < deadline:

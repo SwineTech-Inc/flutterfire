@@ -28,31 +28,22 @@ with report.open('w') as f:
             sys.exit(0)
         signal.signal(signal.SIGTERM, terminate)
         time.sleep(30)
-    if mode == 'fetch':
-        print('Xcode is fetching Swift Package Manager dependencies.', flush=True)
-        time.sleep(1.4)
-    if mode in ('cold', 'fetch'):
-        print('Running Xcode build...', flush=True)
-        if mode == 'cold':
-            time.sleep(1.4)
-        print('Xcode build done.', flush=True)
-    if mode in ('launch-error', 'vm-timeout', 'build-error', 'bundle', 'spm'):
-        if mode == 'bundle':
-            print('Could not find the built application bundle at /tmp/test.app.')
-        if mode == 'spm':
-            print('Could not resolve package dependencies')
-        if mode in ('build-error', 'spm'):
+    if mode in ('build-stall', 'silent'):
+        if mode == 'build-stall':
+            print('Running Xcode build...', flush=True)
+        time.sleep(30)
+    if mode in ('early-exit', 'build-error', 'slow-retry'):
+        if mode == 'build-error':
             print('Failed to build iOS app')
-            print('Could not build the application for the simulator.')
-        print('Connecting to the VM Service timed out.' if mode == 'vm-timeout'
-              else 'Unable to start the app on the device.')
         emit('testDone', hidden=True, result='error', skipped=False)
         emit('done', success=False)
         sys.exit(1)
-    if mode == 'recovered':
-        emit('error', testID=3)
+    if sys.argv[1] == 'slow-retry':
+        time.sleep(1.4)
     emit('testDone', hidden=True, result='success', skipped=False)
     emit('testStart', test={'groupIDs': [2]})
+    if mode == 'recovered':
+        emit('error', testID=3)
     if mode == 'slow':
         time.sleep(1.4)
     if mode == 'active-hang':
@@ -82,17 +73,15 @@ class FirestoreIOS(unittest.TestCase):
                 self.assertIn('Xcode build done.', (logs / 'attempt-1.log').read_text())
 
     def test_launch_retry(self):
-        for mode in ['shutdown', 'spm', 'hang', 'launch-error', 'vm-timeout']:
+        for mode in ['shutdown', 'silent', 'hang', 'build-stall', 'early-exit', 'build-error']:
             with self.subTest(mode=mode):
                 self.check_run(mode, 0, attempts=2)
 
     def test_active_tests_can_outlive_launch_deadline(self):
         self.check_run('slow', 0)
 
-    def test_cold_build_can_outlive_launch_deadline(self):
-        for mode in ('fetch', 'cold'):
-            with self.subTest(mode=mode):
-                self.check_run(mode, 0)
+    def test_retry_can_use_remaining_budget_for_rebuild(self):
+        self.check_run('slow-retry', 0, attempts=2)
 
     def test_simulator_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ', SIMULATOR='test'):
@@ -108,6 +97,6 @@ class FirestoreIOS(unittest.TestCase):
         self.check_run('twice', 1, attempts=2)
 
     def test_no_retry_or_false_success(self):
-        for mode in ['bundle', 'build-error', 'foreground', 'fail', 'skip', 'incomplete', 'active-hang']:
+        for mode in ['foreground', 'fail', 'skip', 'incomplete', 'active-hang']:
             with self.subTest(mode=mode):
                 self.check_run(mode, 1)

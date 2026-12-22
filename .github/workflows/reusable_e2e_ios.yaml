@@ -123,6 +123,12 @@ jobs:
     timeout-minutes: ${{ inputs.nightly_test_mode && 5 || 60 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # SwineTech: exercise retry and failure paths even on a healthy launch.
+      - name: Test Firestore iOS runner
+        if: inputs.fork-firestore && inputs.use-firebase-emulators && !inputs.nightly_test_mode
+        working-directory: .github/workflows/scripts
+        timeout-minutes: 2
+        run: python3 -B -m unittest test_firestore_ios.py
       # Use the xcode-27 image default (Xcode 27 / iOS 27). Do not pin an older
       # Xcode: pinning 26.2 on macos-15 made SPM fail by canonicalizing Flutter's
       # ephemeral plugin symlink farm ("Could not resolve package dependencies
@@ -251,12 +257,18 @@ jobs:
           fi
           exit $BUILD_EXIT
       - name: Install Cloud Functions dependencies
+        # SwineTech: no Functions emulator on the Firestore-only path.
         if: inputs.use-firebase-emulators && !inputs.fork-firestore
         # `firebase emulators:exec` does not install these itself (the old
         # start-firebase-emulator.sh wrapper did); without them the functions
         # emulator fails to load the function definitions.
         # Chown the npm cache directory to the runner user to avoid permission issues.
         run: sudo chown -R 501:20 "/Users/runner/.npm" && npm ci --prefix .github/workflows/scripts/functions
+      # SwineTech: include boot failures in the diagnostic window.
+      - name: Mark Firestore simulator startup
+        if: inputs.fork-firestore && inputs.use-firebase-emulators && runner.environment == 'github-hosted'
+        continue-on-error: true
+        run: touch "$RUNNER_TEMP/firestore-ios-started"
       - uses: futureware-tech/simulator-action@e89aa8f93d3aec35083ff49d2854d07f7186f7f5
         id: simulator
         with:
@@ -281,9 +293,8 @@ jobs:
         # `emulators:exec` now owns both.
         # Fits one cold (15 min) and two warm (10 min) alarm-bounded test
         # attempts plus one simulator recycle.
-        # SwineTech: 15 minutes shared by both attempts plus emulator startup and shutdown.
-        timeout-minutes: ${{ inputs.fork-firestore && 18 || 45 }}
-        id: emulator-tests
+        # SwineTech: 20 minutes shared by both attempts plus four for emulator startup and shutdown.
+        timeout-minutes: ${{ inputs.fork-firestore && 24 || 45 }}
         env:
           SIMULATOR: ${{ steps.simulator.outputs.udid }}
           FORK_FIRESTORE: ${{ inputs.fork-firestore }}
@@ -356,7 +367,6 @@ jobs:
             # This suite uses only Firestore. Avoid starting the other JVMs
             # and Functions workers while Xcode and the simulator are running.
             echo "Starting Firestore on $RUNNER_ENVIRONMENT at $(date -u)"
-            touch "$RUNNER_TEMP/firestore-ios-started"
             # shellcheck disable=SC2016 # Expand in the emulator child shell.
             TEST_COMMAND='cd "$GITHUB_WORKSPACE/$PACKAGE_PATH/example" && exec python3 -u "$GITHUB_WORKSPACE/.github/workflows/scripts/firestore_ios.py"'
             exec firebase emulators:exec --only firestore --project flutterfire-e2e-tests "$TEST_COMMAND"
@@ -433,7 +443,8 @@ jobs:
       # SwineTech: avoid the full host dump. Keep recent app crash evidence
       # even when a retry recovered or Flutter lost the device during a test.
       - name: Collect Firestore iOS crash reports
-        if: always() && inputs.fork-firestore && inputs.use-firebase-emulators && steps.emulator-tests.outcome != 'skipped'
+        # Host crash files can belong to unrelated jobs on shared Macs.
+        if: always() && runner.environment == 'github-hosted' && inputs.fork-firestore && inputs.use-firebase-emulators && steps.simulator.outcome != 'skipped'
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -460,7 +471,7 @@ jobs:
               print(f"{report.name}: {excerpt[:1500]!r}")
           PYTHON
       - name: Upload Firestore iOS diagnostics
-        if: always() && inputs.fork-firestore && inputs.use-firebase-emulators && steps.emulator-tests.outcome != 'skipped'
+        if: always() && inputs.fork-firestore && inputs.use-firebase-emulators && steps.simulator.outcome != 'skipped'
         timeout-minutes: 2
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -470,6 +481,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
       - name: Dump crash reports
+        # SwineTech: use only the bounded collection above for fork Firestore.
         # The recurring "Unable to start the app on the device" launch failures
         # give the Flutter tool nothing to print; simulator app crashes land in
         # the host's crash reporter with the real reason. Only runs on failure.
