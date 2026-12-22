@@ -2,6 +2,20 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // SwineTech: the fork's firebase-firestore. Put it here first, from the repository root:
+        // .github/workflows/scripts/fetch-fork-firestore.sh packages/cloud_firestore/cloud_firestore/example/android/fork-maven
+        // No other repository is searched for this library.
+        exclusiveContent {
+            forRepository { maven { url "${rootDir}/fork-maven" } }
+            filter { includeModule 'com.google.firebase', 'firebase-firestore' }
+        }
+    }
+    // SwineTech: the Firebase BoM asks for the stock 27.1.0, which Gradle ranks above 27.1.0-a.
+    // Keep this version the same as the one in the plugin's android/build.gradle.
+    configurations.all {
+        resolutionStrategy {
+            force 'com.google.firebase:firebase-firestore:27.1.0-a'
+        }
     }
 }
 

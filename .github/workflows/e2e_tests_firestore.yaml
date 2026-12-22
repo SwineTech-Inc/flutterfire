@@ -65,6 +65,8 @@ jobs:
       # SwineTech: pinned to the Flutter version the fork is tested with.
       flutter-version: '3.47.8'
       native-config-args: '--firestore-native'
+      # SwineTech: build and test against the fork's own firebase-firestore library.
+      fork-firestore: true
       nightly_test_mode: ${{ inputs.nightly_test_mode == true }}
 
   ios:
