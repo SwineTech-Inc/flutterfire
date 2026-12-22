@@ -48,8 +48,9 @@ def capture_simulator(logs, attempt):
     try:
         with path.open("w") as output:
             subprocess.run(
-                ["xcrun", "simctl", "spawn", simulator, "log", "show", "--last", "5m",
-                 "--style", "compact", "--predicate", 'process == "Runner"'],
+                ["xcrun", "simctl", "spawn", simulator, "log", "show", "--last", "16m",
+                 "--style", "compact", "--predicate",
+                 'process == "Runner" OR eventMessage CONTAINS "Runner"'],
                 stdout=output, stderr=subprocess.STDOUT, timeout=15,
             )
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -78,7 +79,7 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
         if begin >= deadline:
             break
         print(f"iOS attempt {attempt} starting, {deadline - begin:.0f}s remaining")
-        started = timed_out = built = False
+        started = timed_out = built = stalled = False
         launch_deadline = begin + launch_seconds
         # A regular file avoids waiting for a pipe inherited by simulator tools.
         with output.open("x") as log:
@@ -97,11 +98,15 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
                         if "Xcode build done." in console:
                             built = True
                             launch_deadline = time.monotonic() + launch_seconds
-                        elif "Running Xcode build" in console:
+                        elif ("Running Xcode build" in console
+                              or "Xcode is fetching Swift Package Manager dependencies" in console):
                             launch_deadline = deadline
                     limit = deadline if started else min(deadline, launch_deadline)
                     remaining = limit - time.monotonic()
                     if remaining <= 0:
+                        # SIGTERM can flush an empty "done" event while loading.
+                        # Only retry if the report was idle before termination.
+                        stalled = not any(report_state(report))
                         timed_out = True
                         break
                     try:
@@ -121,15 +126,20 @@ def run(command, logs, launch_seconds=300, budget_seconds=900):
               f"failed={failed}, complete={complete}")
         if not timed_out and proc.returncode == 0 and started and complete and passed and not failed:
             return 0
-        if started or complete or passed:
+        if started or passed or (complete and not stalled):
             break
         # An explicit device launch failure may itself fail the hidden loading test.
-        if ("Could not build the application for the simulator" in console
-                or "Failed to build iOS app" in console):
+        # Match the prebuild's exception for the Swift package resolution race.
+        spm_race = "Could not resolve package dependencies" in console
+        if not spm_race and any(message in console for message in (
+            "Could not build the application for the simulator",
+            "Could not find the built application bundle",
+            "Failed to build iOS app",
+        )):
             break
         launch_error = ("Unable to start the app on the device" in console
                         or "Connecting to the VM Service timed out" in console)
-        if not launch_error and (failed or not timed_out):
+        if not (launch_error or spm_race or stalled):
             break
         capture_simulator(logs, attempt)
         if attempt == 1 and time.monotonic() < deadline:
