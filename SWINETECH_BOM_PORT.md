@@ -387,6 +387,8 @@ cd packages/cloud_firestore/cloud_firestore && flutter pub get   # standalone, v
 Then check both examples and run the Dart tests, as **Firestore Dart tests** does on the pull request. From the
 repository root, with the pinned Flutter version:
 ```bash
+(
+set -euo pipefail   # stop at the first failure, without closing your shell
 for app in example pipeline_example; do
   (cd packages/cloud_firestore/cloud_firestore/$app && flutter pub get && flutter pub deps --json |
     jq -r '.packages[] | select(.kind != "root") | select(.name | test("^(_flutterfire_internals|cloud_firestore.*|firebase_.*)$")) | "\(.name) \(.source)"')
@@ -394,6 +396,7 @@ done   # every line must end in "path"
 for package in _flutterfire_internals cloud_firestore/cloud_firestore_platform_interface cloud_firestore/cloud_firestore; do
   (cd packages/$package && flutter test)
 done
+)
 ```
 The true end‑to‑end check is charlotte `flutter pub get` against the pushed branch (requires a push).
 
@@ -418,10 +421,11 @@ see that document's
   `import 'package:cloud_firestore/cloud_firestore.dart' hide Type;` on the affected library. In charlotte the
   only hit was `lib/services/database.dart`.
 - **Native code is NOT compile‑verified** by `dart analyze` — only Dart + pub resolution. The `e2e-firestore` jobs
-  compile Java and ObjC on the pull request. Nothing compiles the Windows C++. To build the example locally, run
+  compile Java and ObjC on the pull request. Nothing compiles the Windows C++. To build the example locally, use a
+  throwaway worktree (`git worktree add --detach <folder>`): the steps below overwrite Firebase config files, including an
+  untracked `google-services.json`, and leave untracked links in the plugin's `ios/` folder that must not be committed. Run
   `dart ./.github/workflows/scripts/generate-dummy-firebase-configs.dart --firestore-native` from the repository root for
-  placeholder Firebase config. It rewrites tracked `firebase_options.dart` files, so revert those afterwards. For Android,
-  also run `fetch-fork-firestore.sh` first (Step 2b), then `flutter build apk --debug` in the example. For iOS, also run
+  placeholder Firebase config. For Android, also run `fetch-fork-firestore.sh` first (Step 2b), then `flutter build apk --debug` in the example. For iOS, also run
   `.github/workflows/scripts/link-example-plugin-package-deps.sh packages/cloud_firestore/cloud_firestore/example ios`
   first, then `flutter build ios --no-codesign --simulator --debug`.
 - **The fork's library must come from `fork-maven`.** If Gradle can't find the `-a` version of
