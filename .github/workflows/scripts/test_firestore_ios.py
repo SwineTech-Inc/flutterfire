@@ -60,13 +60,16 @@ with report.open('w') as f:
         time.sleep(30)
     if mode == 'fail':
         print('Unable to start the app on the device')
+        print('Failed to foreground app; open returned 1')
         emit('testDone', hidden=False, result='failure', skipped=False)
         sys.exit(1)
-    emit('testDone', testID=3, hidden=False, result='success', skipped=mode=='skip')
-    if mode != 'incomplete':
+    emit('testDone', testID=3, hidden=False, result='success', skipped=mode in ('skip', 'foreground-skip'))
+    if mode not in ('incomplete', 'foreground-incomplete'):
         emit('done', success=True)
-    if mode == 'foreground':
-        print('Failed to foreground app')
+    if mode.startswith('foreground'):
+        print('Failed to foreground app; open returned 1')
+        sys.exit(2 if mode == 'foreground-crash' else 1)
+    if mode == 'exit-1':
         sys.exit(1)
 """
 
@@ -111,7 +114,11 @@ class FirestoreIOS(unittest.TestCase):
     def test_launch_retries_only_once(self):
         self.check_run('twice', 1, attempts=2)
 
+    def test_foreground_error_after_a_passing_suite(self):
+        self.check_run('foreground', 0)
+
     def test_no_retry_or_false_success(self):
-        for mode in ['foreground', 'fail', 'skip', 'incomplete', 'active-hang']:
+        for mode in ['fail', 'skip', 'incomplete', 'active-hang', 'exit-1', 'foreground-crash',
+                     'foreground-skip', 'foreground-incomplete']:
             with self.subTest(mode=mode):
                 self.check_run(mode, 1)

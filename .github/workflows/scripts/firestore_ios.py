@@ -126,8 +126,13 @@ def run(command, logs, launch_seconds=480, budget_seconds=1200):
         print(f"Attempt {attempt} took {time.monotonic() - begin:.1f}s, exit={proc.returncode}, "
               f"started={started}, timed_out={timed_out}, passed={passed}, "
               f"failed={failed}, complete={complete}")
-        if not timed_out and proc.returncode == 0 and started and complete and passed and not failed:
-            return 0
+        if not timed_out and started and complete and passed and not failed:
+            if proc.returncode == 0:
+                return 0
+            # Flutter can exit 1 on this error alone, after every test has passed.
+            if proc.returncode == 1 and "Failed to foreground app" in console:
+                print(f"All {passed} tests passed. Accepting Flutter's foreground error.")
+                return 0
         if started or passed:
             break
         capture_simulator(logs, attempt)

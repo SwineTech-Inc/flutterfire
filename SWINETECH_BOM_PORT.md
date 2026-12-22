@@ -57,8 +57,9 @@ published ones. Two workflows do this:
   runs. Other repository owners keep the upstream platform selection.
 - **Firestore iOS on the fork.** Retry once if Flutter exits before a real test starts or no test has started
   after eight minutes, including the Xcode rebuild. Both attempts share 20 minutes. Once a test starts,
-  the suite runs within the remaining budget without another launch. Success requires a clean exit and a
-  completed passing report. This job starts only the Firestore emulator.
+  the suite runs within the remaining budget without another launch. Success requires a
+  completed passing report and a clean exit. The one exit accepted after a passing report is Flutter's
+  "Failed to foreground app" error. This job starts only the Firestore emulator.
   GitHub-hosted runners skip simulator shutdown because GitHub discards the VM. Self-hosted runners retain it.
   When available, the `firestore-ios-<run attempt>` artifact retains attempt logs, Flutter JSON reports,
   launch diagnostics and up to two hosted simulator crash excerpts for seven days. Diagnostic failures do not change the test verdict.
