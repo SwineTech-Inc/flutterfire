@@ -72,7 +72,7 @@ says otherwise.
 | `.github/workflows/scripts/fetch-fork-firestore.sh` | New file. Downloads the fork's Android Firestore library and checks its hashes (Step 2b). |
 | `.github/workflows/e2e_tests_firestore.yaml` | The Flutter pins, `fork-firestore: true` on `android`, the owner check for `fork-firestore` on `ios`, the `firestore-extended` guards on macOS and both web jobs, the `windows` skip, and `packages/_flutterfire_internals/**` in both path filters. |
 | `.github/workflows/reusable_e2e_android.yaml` | The `fork-firestore` input and the steps that use it. |
-| `.github/workflows/reusable_e2e_ios.yaml` | Keep the default-off `fork-firestore` input, wrapper tests, Firestore-only command and timeout, Functions install and cache-save guards, hosted shutdown override, boot marker, bounded crash collection, upload and full-dump guard. |
+| `.github/workflows/reusable_e2e_ios.yaml` | Keep the default-off `fork-firestore` input, macos-26 runner with iOS 26.5+ (26.x) and separate compile cache until [runner-images #15553](https://github.com/actions/runner-images/issues/15553) is resolved, wrapper tests, Firestore-only command and timeout, Functions install and cache-save guards, hosted shutdown override, boot marker, bounded crash collection, upload and full-dump guard. |
 | `.github/workflows/scripts/firestore_ios.py` and `test_firestore_ios.py` | Run `python3 -m unittest test_firestore_ios.py` in that directory to check launch retries and verdicts. |
 | `.github/workflows/reusable_e2e_changes.yaml` | `packages/_flutterfire_internals/**` in the shared filter, and the package's `ios/**` in the macOS filter. |
 | `packages/cloud_firestore/cloud_firestore/example/pubspec.yaml` and `pipeline_example/pubspec.yaml` beside it | Local paths (Step 7). |

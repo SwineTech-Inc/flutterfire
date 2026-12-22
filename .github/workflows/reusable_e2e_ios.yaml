@@ -112,7 +112,9 @@ jobs:
        github.actor != 'dependabot[bot]')
     permissions:
       contents: read
-    runs-on: xcode-27
+    # SwineTech: avoid simulator stalls on xcode-27 for the fork's Firestore
+    # emulator tests until https://github.com/actions/runner-images/issues/15553 is resolved.
+    runs-on: ${{ inputs.fork-firestore && inputs.use-firebase-emulators && 'macos-26' || 'xcode-27' }}
     env:
       # Inputs consumed inside run: scripts are routed through env so their
       # values are data, never shell/template code (zizmor: template-injection).
@@ -129,7 +131,7 @@ jobs:
         working-directory: .github/workflows/scripts
         timeout-minutes: 2
         run: python3 -B -m unittest test_firestore_ios.py
-      # Use the xcode-27 image default (Xcode 27 / iOS 27). Do not pin an older
+      # SwineTech: use the selected image's default Xcode. Do not pin an older
       # Xcode: pinning 26.2 on macos-15 made SPM fail by canonicalizing Flutter's
       # ephemeral plugin symlink farm ("Could not resolve package dependencies
       # ... ios/firebase_core does not exist").
@@ -147,9 +149,8 @@ jobs:
       - uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d
         name: Xcode Compile Cache
         with:
-          # Distinct from every other xcode-27 job's key, otherwise the workflows
-          # clobber each other's cache.
-          key: xcode-ccache-${{ inputs.cache-key-suffix }}-ios-xcode27
+          # SwineTech: separate the fork's compile cache by Xcode major version.
+          key: xcode-ccache-${{ inputs.cache-key-suffix }}-ios-${{ inputs.fork-firestore && inputs.use-firebase-emulators && 'xcode26' || 'xcode27' }}
           save: "${{ github.ref == 'refs/heads/main' }}"
           max-size: 700M
       - name: Firebase Emulator Cache
@@ -274,6 +275,8 @@ jobs:
         with:
           # List of available simulators: https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md#installed-simulators
           model: "iPhone 17"
+          # SwineTech: macos-26 also has earlier iPhone 17 runtimes. Select iOS 26.5 or later in 26.x.
+          os_version: ${{ inputs.fork-firestore && inputs.use-firebase-emulators && '^26.5' || '' }}
           # SwineTech: the hosted VM is disposable. The action's post-job
           # simctl shutdown has no timeout and can outlive the test itself.
           shutdown_after_job: ${{ !(inputs.fork-firestore && inputs.use-firebase-emulators && runner.environment == 'github-hosted') }}
