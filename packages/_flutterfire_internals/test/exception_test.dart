@@ -180,6 +180,46 @@ void main() {
       expect(exception.code, 'unknown');
       expect(exception.message, 'a channel level message');
     });
+
+    // SwineTech: pins the not-found message the fork relies on, which names the
+    // missing document.
+    test('keeps the document path from a not-found error', () {
+      final exception = platformExceptionToFirebaseException(
+        PlatformException(
+          code: 'firebase_firestore',
+          message: '5 NOT_FOUND: No document to update: '
+              'projects/p/databases/(default)/documents/a/1',
+          details: {
+            'code': 'not-found',
+            'message': 'Some requested document was not found.',
+          },
+        ),
+        plugin: 'cloud_firestore',
+      );
+
+      expect(exception.code, 'not-found');
+      expect(
+        exception.message,
+        'No document to update: projects/p/databases/(default)/documents/a/1',
+      );
+    });
+
+    test('uses the details message for other not-found errors', () {
+      final exception = platformExceptionToFirebaseException(
+        PlatformException(
+          code: 'firebase_firestore',
+          message: 'a channel level message',
+          details: {
+            'code': 'not-found',
+            'message': 'Some requested document was not found.',
+          },
+        ),
+        plugin: 'cloud_firestore',
+      );
+
+      expect(exception.code, 'not-found');
+      expect(exception.message, 'Some requested document was not found.');
+    });
   });
 
   group('convertPlatformExceptionToFirebaseException', () {

@@ -14,12 +14,14 @@ concurrency:
 # to the matching `reusable_e2e_<platform>.yaml`. Platforms the product does
 # not support have no job here, so they render no check at all.
 # Path-filtered so it only runs when this product or its dependencies change;
-# the nightly workflow_call still runs it unconditionally.
+# the nightly workflow_call bypasses path filtering.
 on:
   pull_request:
     paths:
       - 'packages/cloud_firestore/**'
       - 'packages/firebase_core/**'
+      # SwineTech: the examples build this package from its local path.
+      - 'packages/_flutterfire_internals/**'
       - '.github/workflows/e2e_tests_firestore.yaml'
       - '.github/workflows/reusable_e2e_*.yaml'
       - '.github/actions/setup-flutterfire/**'
@@ -30,6 +32,8 @@ on:
     paths:
       - 'packages/cloud_firestore/**'
       - 'packages/firebase_core/**'
+      # SwineTech: the examples build this package from its local path.
+      - 'packages/_flutterfire_internals/**'
       - '.github/workflows/e2e_tests_firestore.yaml'
       - '.github/workflows/reusable_e2e_*.yaml'
       - '.github/actions/setup-flutterfire/**'
@@ -58,40 +62,51 @@ jobs:
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'
       package-scope: 'cloud_firestore*'
+      # SwineTech: pinned to the Flutter version the fork is tested with.
+      flutter-version: '3.47.8'
       native-config-args: '--firestore-native'
+      # SwineTech: build and test against the fork's own firebase-firestore library.
+      fork-firestore: true
       nightly_test_mode: ${{ inputs.nightly_test_mode == true }}
 
   ios:
     needs: changes
-    # SwineTech: off on the fork until it builds the fork's packages (ENG-1695).
-    if: needs.changes.outputs.ios == 'true' && github.repository_owner != 'SwineTech-Inc'
+    if: needs.changes.outputs.ios == 'true'
     uses: ./.github/workflows/reusable_e2e_ios.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'
       package-scope: 'cloud_firestore*'
+      # SwineTech: pinned to the Flutter version the fork is tested with.
+      flutter-version: '3.47.8'
+      # SwineTech: bound launch stalls only on the fork.
+      fork-firestore: ${{ github.repository_owner == 'SwineTech-Inc' }}
       cache-key-suffix: 'firestore'
       native-config-args: '--firestore-native'
       nightly_test_mode: ${{ inputs.nightly_test_mode == true }}
 
+  # SwineTech: opt into macOS and both web jobs with the firestore-extended PR label.
   macos:
     needs: changes
-    # SwineTech: off on the fork until it builds the fork's packages (ENG-1695).
-    if: needs.changes.outputs.macos == 'true' && github.repository_owner != 'SwineTech-Inc'
+    if: needs.changes.outputs.macos == 'true' && (github.repository_owner != 'SwineTech-Inc' || contains(github.event.pull_request.labels.*.name, 'firestore-extended'))
     uses: ./.github/workflows/reusable_e2e_macos.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'
       package-scope: 'cloud_firestore*'
+      # SwineTech: pinned to the Flutter version the fork is tested with.
+      flutter-version: '3.47.8'
       cache-key-suffix: 'firestore'
       native-config-args: '--firestore-native'
       nightly_test_mode: ${{ inputs.nightly_test_mode == true }}
 
   web:
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' && (github.repository_owner != 'SwineTech-Inc' || contains(github.event.pull_request.labels.*.name, 'firestore-extended'))
     uses: ./.github/workflows/reusable_e2e_web.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'
       package-scope: 'cloud_firestore*'
+      # SwineTech: pinned to the Flutter version the fork is tested with.
+      flutter-version: '3.47.8'
       native-config-args: '--firestore-native'
       nightly_test_mode: ${{ inputs.nightly_test_mode == true }}
 
@@ -99,13 +114,14 @@ jobs:
     needs: changes
     # Gated on the same `web` filter output: a change that affects the JS
     # web build affects the wasm one too.
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' && (github.repository_owner != 'SwineTech-Inc' || contains(github.event.pull_request.labels.*.name, 'firestore-extended'))
     uses: ./.github/workflows/reusable_e2e_web.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'
       package-scope: 'cloud_firestore*'
       wasm: true
       # Diagnostic pin: check whether the dart2wasm TFA startAfter failure is 3.47-only.
+      # SwineTech: remove this pin only when the startAfter failure is gone on the newer version.
       flutter-version: '3.44.0'
       drive-timeout: '300'
       max-attempts: '2'
@@ -114,7 +130,8 @@ jobs:
 
   windows:
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    # SwineTech: off on the fork, where the Windows plugin does not compile (ENG-1695).
+    if: needs.changes.outputs.windows == 'true' && github.repository_owner != 'SwineTech-Inc'
     uses: ./.github/workflows/reusable_e2e_windows.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'

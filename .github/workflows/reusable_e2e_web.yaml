@@ -205,7 +205,9 @@ jobs:
         env:
           FLUTTER_DRIVE_TARGET: './${{ inputs.test-target }}'
           FLUTTER_DRIVE_DRIVER: './test_driver/integration_test.dart'
-          FLUTTER_DRIVE_EXTRA_ARGS: ${{ inputs.wasm && '--wasm --dart-define=CI=true' || '--dart-define=CI=true' }}
+          # Flutter's wasm renderer needs WebGL. Chrome 159 stopped falling back to
+          # software WebGL on GPU-less runners, and Flutter 3.44 does not ask for it.
+          FLUTTER_DRIVE_EXTRA_ARGS: ${{ inputs.wasm && '--wasm --web-browser-flag=--enable-unsafe-swiftshader --dart-define=CI=true' || '--dart-define=CI=true' }}
           # Empty falls back to the retry script's own defaults (180s, 4 attempts).
           FLUTTER_DRIVE_TIMEOUT_SECONDS: ${{ inputs.drive-timeout }}
           FLUTTER_DRIVE_MAX_ATTEMPTS: ${{ inputs.max-attempts }}

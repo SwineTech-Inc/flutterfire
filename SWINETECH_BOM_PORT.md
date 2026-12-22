@@ -10,7 +10,7 @@ git‑ref era.
 > branch against *its* baseline to see our changes → re‑apply them onto the new baseline (adapting for
 > drift), generated Pigeon files included (**never regenerate them**) → `dart analyze` → revert repo‑wide
 > format noise → convert pubspecs to **relative paths** → verify a standalone `flutter pub get` dedupes
-> `_flutterfire_internals`.
+> `_flutterfire_internals` → carry the pull request checks forward and publish the Android library they use.
 
 ---
 
@@ -26,9 +26,9 @@ non‑package changes, below):
 3. **exception.dart** — for `not-found` errors whose message contains `NOT_FOUND:`, surface the
    Firestore‑provided reason/document path instead of the generic message.
 
-**Platforms:** items 1 and 2 are implemented for Android and iOS only. On web they throw, the Windows plugin
-doesn't compile, and macOS is missing the changes handler's source links (ENG-1695). Charlotte, the only user
-of this line, builds none of those.
+**Platforms:** the new methods in items 1 and 2 are implemented for Android, iOS and macOS. macOS shares the iOS
+source through one symlink per file, so every iOS file we add needs a matching link under `macos/`. On web they
+throw, and the Windows plugin doesn't compile. Charlotte, the only user of this line, builds only Android and iOS.
 
 **Non‑package change — CI Cloud Functions lockfile (ENG‑78):** `.github/workflows/scripts/functions/package-lock.json`
 pins patched versions upstream doesn't resolve yet: `websocket-driver` 0.8.3, `body-parser` 1.20.9 with `express` 4.22.3
@@ -42,11 +42,58 @@ cd .github/workflows/scripts/functions && npm update websocket-driver body-parse
 ```
 Drop a package from the list once upstream resolves a patched version on its own.
 
-**Non‑package change — e2e checks (ENG-1695):** `.github/workflows/e2e_tests_firestore.yaml` skips its
-`ios` and `macos` jobs on the fork (`github.repository_owner != 'SwineTech-Inc'`). On the fork both fail
-to resolve Swift packages: the example resolves the published packages, and Xcode can't access the
-`firebase_core` package that upstream's `link-example-plugin-package-deps.sh` links into the plugin's
-`ios/`. Re‑apply the edit to each new baseline until ENG-1695 makes the jobs build the fork.
+**Non‑package change — pull request checks (ENG-1695):** the checks build and test the fork's own packages, not the
+published ones. Two workflows do this:
+
+- **`swinetech-firestore`** runs on every pull request. Its one job, **Firestore Dart tests**, checks that both example
+  apps take every Firebase package from this repository, then runs the `_flutterfire_internals`,
+  `cloud_firestore_platform_interface` and `cloud_firestore` tests.
+- **`e2e-firestore`** runs only when a path in its filters changes. On the fork, Android and iOS run by default
+  for affected paths. Android also checks that Gradle selected the fork's Firestore library and runs the plugin's
+  Android unit tests. No job calls `snapshotChanges()` on a device.
+- **To include macOS, web and web-wasm**, add the `firestore-extended` label to the pull request before the next
+  push or reopen. Adding or removing a label alone does not trigger a run. The normal path filters still apply.
+  Remove the label to return to mobile-only checks on the next run. The fork skips these three jobs on non-PR
+  runs. Other repository owners keep the upstream platform selection.
+- **Firestore iOS on the fork.** Retry once if Flutter exits before a real test starts or no test has started
+  after eight minutes, including the Xcode rebuild. Both attempts share 20 minutes. Once a test starts,
+  the suite runs within the remaining budget without another launch. Success requires a
+  completed passing report and a clean exit. The one exit accepted after a passing report is Flutter's
+  "Failed to foreground app" error. This job starts only the Firestore emulator.
+  GitHub-hosted runners skip simulator shutdown because GitHub discards the VM. Self-hosted runners retain it.
+  When available, the `firestore-ios-<run attempt>` artifact retains attempt logs, Flutter JSON reports,
+  launch diagnostics and up to two hosted simulator crash excerpts for seven days. Diagnostic failures do not change the test verdict.
+
+Carry all of these forward. Edits to upstream files are marked with a `SwineTech:` comment, except where the table
+says otherwise.
+
+| File | What the fork needs in it |
+|---|---|
+| `.github/workflows/swinetech-firestore.yml` | New file. |
+| `.github/workflows/scripts/fetch-fork-firestore.sh` | New file. Downloads the fork's Android Firestore library and checks its hashes (Step 2b). |
+| `.github/workflows/e2e_tests_firestore.yaml` | The Flutter pins, `fork-firestore: true` on `android`, the owner check for `fork-firestore` on `ios`, the `firestore-extended` guards on macOS and both web jobs, the `windows` skip, and `packages/_flutterfire_internals/**` in both path filters. |
+| `.github/workflows/reusable_e2e_android.yaml` | The `fork-firestore` input and the steps that use it. |
+| `.github/workflows/reusable_e2e_ios.yaml` | Keep the default-off `fork-firestore` input, macos-26 runner with iOS 26.5+ (26.x) and separate compile cache until [runner-images #15553](https://github.com/actions/runner-images/issues/15553) is resolved, wrapper tests, Firestore-only command and timeout, Functions install and cache-save guards, hosted shutdown override, boot marker, bounded crash collection, upload and full-dump guard. |
+| `.github/workflows/scripts/firestore_ios.py` and `test_firestore_ios.py` | Run `python3 -m unittest test_firestore_ios.py` in that directory to check launch retries and verdicts. |
+| `.github/workflows/reusable_e2e_changes.yaml` | `packages/_flutterfire_internals/**` in the shared filter, and the package's `ios/**` in the macOS filter. |
+| `packages/cloud_firestore/cloud_firestore/example/pubspec.yaml` and `pipeline_example/pubspec.yaml` beside it | Local paths (Step 7). |
+| `packages/cloud_firestore/cloud_firestore/example/android/build.gradle` | The `fork-maven` repository and the `force` line. |
+| `packages/cloud_firestore/cloud_firestore/pipeline_example/android/build.gradle.kts` | The same two. It reads the main example's `fork-maven` folder. |
+| `packages/cloud_firestore/cloud_firestore/example/android/.gitignore` | Ignores `fork-maven`. |
+| `gradle.properties` and `gradle/wrapper/gradle-wrapper.properties` in `packages/cloud_firestore/cloud_firestore/example/android/` | Android Gradle Plugin 8.11.1 and Gradle 8.14, which Flutter 3.47.8 needs. No comment marks these. Keep upstream's versions if they are newer. |
+| Two links under `packages/cloud_firestore/cloud_firestore/macos/`, to `FLTQuerySnapshotChangesStreamHandler.m` and `.h` | New files. The macOS sources need them to compile. |
+
+Tests to carry with them: the two `not-found` tests in `packages/_flutterfire_internals/test/exception_test.dart`, and
+the test files that Step 1 lists.
+
+- **Windows is skipped** on the fork (`github.repository_owner != 'SwineTech-Inc'`) because the plugin doesn't compile
+  there. The generated `windows/messages.g.h` declares the three `*Changes` methods and nothing implements them.
+- **Flutter is pinned** to charlotte's version, 3.47.8, in `swinetech-firestore.yml` and in the `android`, `ios`,
+  `macos` and `web` jobs of `e2e_tests_firestore.yaml`. When charlotte moves, move all of them together.
+- **`web-wasm` has its own pin**, 3.44.0. It is upstream's, added to check whether a `startAfter` failure in the wasm
+  build happens only on 3.47. Remove it only when that failure is gone on the newer version.
+- **`e2e_tests_pipeline.yaml` doesn't download the library.** It is disabled on the fork, and its Android job stops early
+  without its secrets. If it is ever turned on, its Android job must run `fetch-fork-firestore.sh` before it builds.
 
 **Why all the BOM packages get touched (not just cloud_firestore):** `_flutterfire_internals` carries the
 exception.dart change, and every firebase package depends on it. For a consumer to get *one* forked copy
@@ -73,14 +120,23 @@ intra‑family deps from the fork, not pub.dev.
   [`charlotte/SWINETECH_FIREBASE_FORK.md` §10](https://github.com/SwineTech-Inc/pigflow/blob/master/charlotte/SWINETECH_FIREBASE_FORK.md#10-runbook-re-forking-onto-a-new-baseline).
 - An *aborted/unfinished* port branch is NOT a usable reference — use the last fully committed one.
 
+**Pull request rules:**
+
+- Never put `[skip ci]` or a `skip-checks: true` line in a commit message. GitHub skips the checks when the
+  latest commit has one.
+- Changing a pull request's base branch doesn't start the checks. Push a commit, or close and reopen it.
+- Before merging, confirm that **Firestore Dart tests** passed on the latest commit. No branch rule requires it, so
+  GitHub allows the merge without it. Check any `e2e-firestore` jobs that ran too.
+
 ## 3. Prerequisites
 
 ```bash
 dart pub global activate melos
 dart pub global activate flutter_plugin_tools
-brew install clang-format swiftformat
+brew install clang-format swiftformat jq
 ```
 Toolchain seen for 4.16.1: flutter 3.41.0, dart 3.11.0, pigeon 26.3.4 (google-java-format NOT needed).
+Building the examples for Android uses Gradle 8.14: run it with Java 17 or 21. It can't run on Java 25.
 
 ---
 
@@ -107,11 +163,19 @@ For 4.16.1 these were 10 files: 2 Android (`streamhandler/QuerySnapshotChangesSt
 `platform_interface_query_snapshot_changes.dart`, `method_channel_query_snapshot_changes.dart`,
 `method_channel/utils/method_channel_query_snapshot_changes.dart`).
 
+For 5.1.0 the listing gives 13 files: 1 Android, 2 iOS, 2 macOS links, 3 Dart, 3 Android unit tests and 2 Dart test
+files. The macOS links must stay symlinks: `git ls-files -s` shows mode `120000` for them.
+
+The listing covers only `packages/`. Copy all new files under `.github/workflows/` from §1 the same way, and this
+runbook.
+
 ### Step 2 — Hand‑apply the MODIFIED‑file edits, then rename `Pigeon*` → `Internal*`
 For each modified, non‑generated, non‑pubspec file, view `git diff <prev-baseline>..<prev-ref> -- <file>`
 and apply the hunk onto the new baseline (adapt where upstream drifted). **Files that are *identical*
 between the new baseline and the old baseline can just be `git checkout <prev-ref> -- <file>`** (verify with
 `git diff --quiet <prev-baseline>..<new-baseline> -- <file>` first; `query.dart` qualified in 4.16.1).
+
+Do the same for the modified `.github/` and example app files in §1's table.
 
 **Pigeon‑26 rename (critical):** Pigeon ≥ 26 forbids class names starting with `Pigeon`. Upstream renamed
 the message types `Pigeon*` → `Internal*`. So our new pigeon class is **`InternalQuerySnapshotChanges`**, and
@@ -178,6 +242,34 @@ the firestore POM, all under `dl.google.com/dl/android/maven2`.
 > When verifying the AAR contents, grep the **specific** removed string (e.g. `received (%s): %s`), not the
 > substring `Stream received` — the latter also matches the unrelated, never‑removed `Stream received headers` log.
 
+**Publish the library for the checks (ENG-1695).** The example apps, and so the Android job, get the fork's Firestore
+library from a public release on `SwineTech-Inc/firebase-android-sdk`. For 5.1.0 that is the release
+`SwineTech/bom_27.1.0-a.1`. After building a new AAR:
+
+1. Create a release on the matching `firebase-android-sdk` tag, which must be pushed first, with the AAR and its POM.
+   The build above leaves both in `~/.m2/repository/com/google/firebase/firebase-firestore/<version>/`. Use the same two
+   files that charlotte ships, not a second build:
+   ```bash
+   gh release create 'SwineTech/bom_<version>.<N>' --verify-tag -R SwineTech-Inc/firebase-android-sdk \
+     --title 'SwineTech/bom_<version>.<N>' --notes 'Firestore library for the flutterfire checks' \
+     firebase-firestore-<version>.aar firebase-firestore-<version>.pom
+   ```
+   Here `<version>` includes the `-a`, as in `27.1.0-a`.
+2. Update these together:
+   - the `implementation` line in the plugin's `android/build.gradle`
+   - the `force` lines in `example/android/build.gradle` and `pipeline_example/android/build.gradle.kts`
+   - `VERSION`, `TAG`, `AAR_SHA256` and `POM_SHA256` in `.github/workflows/scripts/fetch-fork-firestore.sh`
+     (`shasum -a 256 <file>` prints a hash)
+3. Run the script from the repository root. It must print `OK` for both files. To try the files before publishing them,
+   set `FORK_FIRESTORE_BASE_URL` to `file://` and the folder that holds them.
+   ```bash
+   .github/workflows/scripts/fetch-fork-firestore.sh packages/cloud_firestore/cloud_firestore/example/android/fork-maven
+   ```
+
+The Android job fails if the plugin and the main example's `force` line disagree. No job builds `pipeline_example` for
+Android, so check its line by hand. Both examples look for this library only in `fork-maven`, never in `mavenLocal()`,
+so **anyone building either example for Android locally must run the script first**.
+
 Also restore `setLoggingEnabled(false)` ("can enable for debugging") — but in 4.16.1 it goes in
 `FlutterFirebaseFirestorePlugin.getFirestoreFromPigeon` (right after `setFirestoreSettings`), NOT the codec,
 since the instance/settings path moved codec→plugin in the Pigeon‑26 era.
@@ -197,8 +289,9 @@ artifact carries that change. There are two production methods, verified differe
   `query.dart`. These are modeled on the *previous* baseline and can be **stale**. → Confirm by base→base diffing
   each MODEL source; if a model drifted, fold the same change into the copied `*Changes` file.
 
-`dart analyze` is a backstop for **Dart only** (a stale `Pigeon*`/type reference fails analysis). **Java/ObjC have
-no such backstop**, so the explicit diff is the only guard there — don't skip it.
+`dart analyze` is a backstop for **Dart only** (a stale `Pigeon*`/type reference fails analysis). The `e2e-firestore`
+jobs compile the Java and ObjC, but a compile can't tell that a mirrored method missed an upstream change. The explicit
+diff is the only guard there — don't skip it.
 
 `*Changes` ↔ source map (verify each):
 
@@ -287,13 +380,37 @@ Fork‑family set (update per release): `_flutterfire_internals`; and the main/`
 packages of: cloud_firestore, firebase_core, firebase_analytics, firebase_app_check,
 firebase_app_installations, firebase_auth, firebase_crashlytics (no web), firebase_messaging, firebase_performance.
 
-Use a script (see `scripts/swinetech/convert_pubspecs.py` if saved, or the snippet in §6).
+Use the script in §6. It skips the example apps, so edit these two by hand:
+`packages/cloud_firestore/cloud_firestore/example/pubspec.yaml` and `pipeline_example/pubspec.yaml` beside it. Both take
+`cloud_firestore` and `firebase_core` from local paths. Otherwise they build the published packages, or don't resolve:
+```yaml
+  cloud_firestore:
+    path: ..
+  firebase_core:
+    path: ../../../firebase_core/firebase_core
+```
+
+Then set the Flutter pins (§1) to the version charlotte uses.
 
 ### Step 8 — Verify consumption (no push needed)
 ```bash
 cd packages/cloud_firestore/cloud_firestore && flutter pub get   # standalone, via relative paths
 # inspect .dart_tool/package_config.json: _flutterfire_internals must appear exactly once,
 # and fork packages must resolve to local relative paths.
+```
+Then check both examples and run the Dart tests, as **Firestore Dart tests** does on the pull request. From the
+repository root, with the pinned Flutter version:
+```bash
+(
+set -euo pipefail   # stop at the first failure, without closing your shell
+for app in example pipeline_example; do
+  (cd packages/cloud_firestore/cloud_firestore/$app && flutter pub get && flutter pub deps --json |
+    jq -r '.packages[] | select(.kind != "root") | select(.name | test("^(_flutterfire_internals|cloud_firestore.*|firebase_.*)$")) | "\(.name) \(.source)"')
+done   # every line must end in "path"
+for package in _flutterfire_internals cloud_firestore/cloud_firestore_platform_interface cloud_firestore/cloud_firestore; do
+  (cd packages/$package && flutter test)
+done
+)
 ```
 The true end‑to‑end check is charlotte `flutter pub get` against the pushed branch (requires a push).
 
@@ -317,8 +434,16 @@ see that document's
   identifier. The fork can't fix it (parts can't be selectively hidden). Consumer fix:
   `import 'package:cloud_firestore/cloud_firestore.dart' hide Type;` on the affected library. In charlotte the
   only hit was `lib/services/database.dart`.
-- **Native (Java/ObjC/C++) is NOT compile‑verified** by `dart analyze` — only Dart + pub resolution. Optionally
-  `flutter build apk` / `flutter build ios --no-codesign` on the cloud_firestore example.
+- **Native code is NOT compile‑verified** by `dart analyze` — only Dart + pub resolution. The `e2e-firestore` jobs
+  compile Java and ObjC on the pull request. Nothing compiles the Windows C++. To build the example locally, use a
+  throwaway worktree (`git worktree add --detach <folder>`): the steps below overwrite Firebase config files, including an
+  untracked `google-services.json`, and leave untracked links in the plugin's `ios/` folder that must not be committed. Run
+  `dart ./.github/workflows/scripts/generate-dummy-firebase-configs.dart --firestore-native` from the repository root for
+  placeholder Firebase config. For Android, also run `fetch-fork-firestore.sh` first (Step 2b), then `flutter build apk --debug` in the example. For iOS, also run
+  `.github/workflows/scripts/link-example-plugin-package-deps.sh packages/cloud_firestore/cloud_firestore/example ios`
+  first, then `flutter build ios --no-codesign --simulator --debug`.
+- **The fork's library must come from `fork-maven`.** If Gradle can't find the `-a` version of
+  `firebase-firestore` when it builds an example, `fetch-fork-firestore.sh` wasn't run or its `VERSION` is old (Step 2b).
 - **"Publishable package can't have path/git dependencies"** analyze warnings on converted pubspecs are
   cosmetic for git/path consumption (pub only enforces on `pub publish`, which the fork never does).
 
@@ -416,10 +541,15 @@ omission shows up as the only intended residual).
 - [ ] `-baseline` and `-a` pushed at the upstream release commit, `-a` made the default branch, work branch from `-a`; `melos bootstrap` OK.
 - [ ] New feature files copied; modified files re‑applied; `Pigeon*`→`Internal*` rename done.
 - [ ] Native mirrors the upstream direct‑emit path (Step 2b).
+- [ ] Every file in §1's pull request checks table carried forward; both macOS links are still symlinks and resolve.
+- [ ] AAR and POM published on the matching `firebase-android-sdk` tag; plugin version, both `force` lines and `fetch-fork-firestore.sh` updated together; the script prints `OK` twice (Step 2b).
 - [ ] Every `*Changes` artifact verified consistent with its CURRENT non‑`*Changes` source — Java, ObjC **and** Dart (Step 2c).
 - [ ] Pigeon **not** regenerated; generated files carried over by hand, diffstat matching the previous fork's (Step 4).
 - [ ] `dart analyze` clean on the 3 firestore packages (workspace intact).
 - [ ] Spurious repo‑wide formatting reverted.
 - [ ] Pubspecs converted to relative paths; `resolution: workspace` stripped (packages + examples); family removed from root workspace.
+- [ ] Both Firestore examples use local paths for `cloud_firestore` and `firebase_core`; Flutter pins match charlotte in both workflows (Step 7).
 - [ ] Standalone `flutter pub get` dedupes `_flutterfire_internals` to one copy.
-- [ ] (Follow‑ups) native `flutter build` check; pull request into `-a` (rebase-merge); `-a.N` tag; charlotte ref update; `hide Type` if Pipelines collisions surface.
+- [ ] Every Firebase package in both examples comes from a path, and the three Dart test suites pass (Step 8).
+- [ ] No skip markers in commit messages; **Firestore Dart tests** passed on the latest commit before merging (§2).
+- [ ] (Follow‑ups) `e2e-firestore` jobs checked; pull request into `-a` (rebase-merge); `-a.N` tag; charlotte ref update; `hide Type` if Pipelines collisions surface.

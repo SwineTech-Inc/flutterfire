@@ -1,0 +1,90 @@
+# SwineTech: tests the fork's own Firestore Dart packages on every pull request.
+# It has no path filters, so it always reports.
+name: swinetech-firestore
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push cancels the run before it. A re-run gets its own group, so
+# re-running an old commit cannot cancel the latest one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ github.run_attempt == '1' && 'latest' || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  dart-tests:
+    name: Firestore Dart tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Fails when an example app takes a Firebase package from anywhere but this
+      # repository. Defined once so both examples run the same check. The default
+      # shell has no `pipefail`, so nothing here is piped.
+      CHECK_LOCAL_PACKAGES: |
+        flutter pub get
+        deps="$(flutter pub deps --json)"
+        problems="$(jq --raw-output --slurp '
+          [.[].packages[] | select(.kind != "root")] as $packages
+          | ($packages[]
+              | select(.name | test("^(_flutterfire_internals|cloud_firestore.*|firebase_.*)$"))
+              | select(.source != "path")
+              | "\(.name) \(.version) \(.source)"),
+            (("cloud_firestore", "firebase_core", "_flutterfire_internals")
+              | select(IN($packages[].name) | not)
+              | "\(.) missing")
+        ' <<< "$deps")"
+        if [[ -n "$problems" ]]; then
+          echo "::error::These packages do not come from this repository:"
+          echo "$problems"
+          exit 1
+        fi
+        echo "Every Firebase package comes from this repository."
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-flutterfire
+        id: setup
+        with:
+          node: 'false'
+          java: 'false'
+          melos: 'false'
+          flutter-version: '3.47.8'
+      - name: Check example uses local packages
+        working-directory: packages/cloud_firestore/cloud_firestore/example
+        run: ${{ env.CHECK_LOCAL_PACKAGES }}
+      # Every step from here runs whenever setup succeeded, so one failure does
+      # not hide another.
+      - name: Check pipeline_example uses local packages
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        working-directory: packages/cloud_firestore/cloud_firestore/pipeline_example
+        run: ${{ env.CHECK_LOCAL_PACKAGES }}
+      - name: Test _flutterfire_internals
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        working-directory: packages/_flutterfire_internals
+        run: |
+          mkdir -p "$RUNNER_TEMP/dart-tests"
+          flutter test --file-reporter="json:$RUNNER_TEMP/dart-tests/_flutterfire_internals.json"
+      - name: Test cloud_firestore_platform_interface
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        working-directory: packages/cloud_firestore/cloud_firestore_platform_interface
+        run: |
+          mkdir -p "$RUNNER_TEMP/dart-tests"
+          flutter test --file-reporter="json:$RUNNER_TEMP/dart-tests/cloud_firestore_platform_interface.json"
+      - name: Test cloud_firestore
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        working-directory: packages/cloud_firestore/cloud_firestore
+        run: |
+          mkdir -p "$RUNNER_TEMP/dart-tests"
+          flutter test --file-reporter="json:$RUNNER_TEMP/dart-tests/cloud_firestore.json"
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: dart-tests
+          path: ${{ runner.temp }}/dart-tests
+          retention-days: 7
+          if-no-files-found: ignore

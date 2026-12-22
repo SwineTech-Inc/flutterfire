@@ -67,6 +67,13 @@ on:
         description: 'firebase-tools version. Emulator tier only.'
         type: string
         default: '15.25.1'
+      fork-firestore:
+        description: >-
+          SwineTech: true downloads the fork's firebase-firestore library, checks
+          that Gradle selected it and runs the plugin's Android unit tests.
+          cloud_firestore only.
+        type: boolean
+        default: false
       nightly_test_mode:
         description: >-
           Passed down from nightly.yaml. Shortens the job timeout to 5 minutes.
@@ -193,6 +200,10 @@ jobs:
           mkdir -p "$HOME/.android"
           rm -rf "$HOME/.android/avd"
           ln -s /mnt/avd "$HOME/.android/avd"
+      - name: Fetch the fork's Firestore library
+        # SwineTech: Gradle has no other source for this version, so the build fails without it.
+        if: inputs.fork-firestore
+        run: ./.github/workflows/scripts/fetch-fork-firestore.sh "$PACKAGE_PATH/example/android/fork-maven"
       - name: Pre-build APK
         # Build outside the emulator so the AVD does not boot and idle through the
         # whole Gradle build. `flutter test` below reuses this warm build cache.
@@ -210,6 +221,55 @@ jobs:
             BUILD_EXIT=$?
           fi
           exit $BUILD_EXIT
+      # SwineTech: the steps below use the `gradlew` that the build above generated.
+      # The default shell has no `pipefail`, so nothing in them is piped.
+      - name: Check Gradle selected the fork's Firestore library
+        if: inputs.fork-firestore
+        working-directory: ${{ inputs.package-path }}/example/android
+        run: |
+          library='com.google.firebase:firebase-firestore:'
+          expected="$(sed -n "s/^ *implementation '$library\(.*\)'.*/\1/p" ../../android/build.gradle)"
+          dependencies="$(./gradlew -q :app:dependencies --configuration debugRuntimeClasspath)"
+          resolved="$(grep -F "$library" <<< "$dependencies" || true)"
+          echo "The plugin asks for: $expected"
+          echo "$resolved"
+          if [[ -z "$expected" || -z "$resolved" ]]; then
+            echo "::error::Could not read the plugin's Firestore version or the one Gradle selected."
+            exit 1
+          fi
+          while read -r line; do
+            # "<requested> -> <selected> (*)", where the arrow and the marker are optional.
+            selected="${line##*"$library"}"
+            selected="${selected##*-> }"
+            selected="${selected% (*)}"
+            if [[ "$selected" != "$expected" ]]; then
+              echo "::error::Gradle selected firebase-firestore $selected, but the plugin asks for $expected."
+              exit 1
+            fi
+          done <<< "$resolved"
+      - name: Run the plugin's Android unit tests
+        if: inputs.fork-firestore
+        working-directory: ${{ inputs.package-path }}/example/android
+        run: |
+          results=../build/cloud_firestore/test-results/testDebugUnitTest
+          rm -rf "$results"
+          ./gradlew :cloud_firestore:testDebugUnitTest --rerun
+          for class in QuerySnapshotChangesStreamHandlerTest BatchDeliveryGateTest GuardedConversionExecutorTest; do
+            if ! compgen -G "$results/TEST-*.$class.xml"; then
+              echo "::error::$class did not run."
+              exit 1
+            fi
+          done
+      - name: Upload Android unit test reports
+        if: failure() && inputs.fork-firestore
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: android-unit-tests
+          path: |
+            ${{ inputs.package-path }}/example/build/cloud_firestore/test-results/testDebugUnitTest
+            ${{ inputs.package-path }}/example/build/cloud_firestore/reports/tests
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Start AVD then run E2E tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         # Two alarm-bounded test attempts (15 min each, see the retry script)

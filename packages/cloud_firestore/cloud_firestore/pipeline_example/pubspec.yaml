@@ -28,9 +28,11 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  # SwineTech: local paths, so the example builds the fork and not pub.dev.
   cloud_firestore:
     path: ..
-  firebase_core: ^5.1.0
+  firebase_core:
+    path: ../../../firebase_core/firebase_core
   flutter:
     sdk: flutter
   http: ^1.0.0

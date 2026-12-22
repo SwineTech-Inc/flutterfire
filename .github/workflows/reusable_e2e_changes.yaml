@@ -98,6 +98,8 @@ jobs:
           filters: |
             shared: &shared
               - 'packages/firebase_core/**'
+              # SwineTech: the Firestore examples build this package from its local path.
+              - 'packages/_flutterfire_internals/**'
               - '${{ inputs.package-path }}/lib/**'
               - '${{ inputs.package-path }}/pubspec.yaml'
               - '${{ inputs.platform-interface-package && format('packages/*/{0}/**', inputs.platform-interface-package) || 'packages/__none__/**' }}'
@@ -121,6 +123,8 @@ jobs:
             macos:
               - *shared
               - '${{ inputs.package-path }}/macos/**'
+              # SwineTech: the macOS sources are symlinks to the iOS ones.
+              - '${{ inputs.package-path }}/ios/**'
               - '${{ inputs.package-path }}/darwin/**'
               - '${{ inputs.package-path }}/example/macos/**'
             web:
