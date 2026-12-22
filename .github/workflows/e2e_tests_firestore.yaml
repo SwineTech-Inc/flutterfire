@@ -78,6 +78,8 @@ jobs:
       package-scope: 'cloud_firestore*'
       # SwineTech: pinned to the Flutter version the fork is tested with.
       flutter-version: '3.47.8'
+      # SwineTech: bound launch stalls only on the fork.
+      fork-firestore: ${{ github.repository_owner == 'SwineTech-Inc' }}
       cache-key-suffix: 'firestore'
       native-config-args: '--firestore-native'
       nightly_test_mode: ${{ inputs.nightly_test_mode == true }}

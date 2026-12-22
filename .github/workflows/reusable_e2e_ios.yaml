@@ -79,6 +79,11 @@ on:
           app configuration (e.g. `FirebaseAppDelegateProxyEnabled=false`).
         type: string
         default: ''
+      # SwineTech: opt in only from the Firestore emulator caller.
+      fork-firestore:
+        description: Retry a stalled Firestore simulator launch once and save both attempts.
+        type: boolean
+        default: false
       nightly_test_mode:
         description: >-
           Passed down from nightly.yaml. Shortens the job timeout to 5 minutes.
@@ -273,9 +278,12 @@ jobs:
         # `emulators:exec` now owns both.
         # Fits one cold (15 min) and two warm (10 min) alarm-bounded test
         # attempts plus one simulator recycle.
-        timeout-minutes: 45
+        # SwineTech: 15 minutes shared by both attempts plus emulator startup and shutdown.
+        timeout-minutes: ${{ inputs.fork-firestore && 18 || 45 }}
+        id: emulator-tests
         env:
           SIMULATOR: ${{ steps.simulator.outputs.udid }}
+          FORK_FIRESTORE: ${{ inputs.fork-firestore }}
           STORAGE_EMULATOR_DEBUG: ${{ inputs.storage-emulator-debug && 'true' || '' }}
         run: |
           TEST_COMMAND=$(cat <<'EOF'
@@ -340,9 +348,13 @@ jobs:
           exit 0
           EOF
           )
+          # SwineTech: keep the upstream command intact for other callers.
+          if [ "$FORK_FIRESTORE" = true ]; then
+            # shellcheck disable=SC2016 # Expand in the emulator child shell.
+            TEST_COMMAND='cd "$GITHUB_WORKSPACE/$PACKAGE_PATH/example" && exec python3 -u "$GITHUB_WORKSPACE/.github/workflows/scripts/firestore_ios.py"'
+          fi
           # `emulators:exec` boots the suite, runs the command and tears the suite
-          # down, exiting with the command's exit code - the laundering above
-          # decides whether this step passes.
+          # down, exiting with the selected test command's exit code.
           firebase emulators:exec --project flutterfire-e2e-tests "$TEST_COMMAND"
       - name: 'E2E Tests'
         if: ${{ !inputs.use-firebase-emulators }}
@@ -410,6 +422,16 @@ jobs:
             echo "All $PASSED tests passed; tolerating flutter test exit $FT_EXIT (simulator foreground quirk)."
           fi
           exit 0
+      # SwineTech: preserve the launch logs even if cleanup or crash reporting stalls.
+      - name: Upload Firestore iOS diagnostics
+        if: always() && inputs.fork-firestore && inputs.use-firebase-emulators && steps.emulator-tests.outcome != 'skipped'
+        timeout-minutes: 2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: firestore-ios-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/firestore-ios
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Dump crash reports
         # The recurring "Unable to start the app on the device" launch failures
         # give the Flutter tool nothing to print; simulator app crashes land in
