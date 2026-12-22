@@ -107,7 +107,9 @@ class MethodChannelWriteBatch extends WriteBatchPlatform {
   // Used for debugging/crashlytics purposes
   @override
   List<InternalTransactionCommand> getBatchData() {
-    // SwineTech: a detached copy, so callers cannot change what [commit] sends.
+    // SwineTech: copies the commands, maps and lists, so changing them does not
+    // change what [commit] sends. Values inside them, such as a [Blob] or a
+    // [FieldPath] key, are still shared.
     return _writes.map((write) {
       final option = write.option;
       return InternalTransactionCommand(
