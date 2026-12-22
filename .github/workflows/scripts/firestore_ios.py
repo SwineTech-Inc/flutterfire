@@ -14,6 +14,7 @@ def report_state(report):
     started = failed = complete = False
     passed = 0
     errors = set()
+    groups = {}
     if not report.exists():
         return started, failed, passed, complete
 
@@ -23,9 +24,17 @@ def report_state(report):
                 break
             event = json.loads(line)
             kind = event["type"]
-            if kind == "testStart" and event["test"]["groupIDs"]:
-                # The synthetic suite-loading test has no groups.
-                started = True
+            if kind == "group":
+                group = event["group"]
+                groups[group["id"]] = group["name"]
+            elif kind == "testStart" and event["test"]["groupIDs"]:
+                # Loading has no groups. Dart emits group hooks as tests too,
+                # even when Firebase initialization stalls before the suite.
+                test = event["test"]
+                parent = groups.get(test["groupIDs"][-1], "")
+                prefix = f"{parent} " if parent else ""
+                if test["name"] not in (prefix + "(setUpAll)", prefix + "(tearDownAll)"):
+                    started = True
             elif kind == "testDone":
                 # Dart can recover an earlier error via a per-test retry.
                 errors.discard(event.get("testID"))
@@ -48,7 +57,7 @@ def capture_simulator(logs, attempt):
     try:
         with path.open("w") as output:
             subprocess.run(
-                ["xcrun", "simctl", "spawn", simulator, "log", "show", "--last", "16m",
+                ["xcrun", "simctl", "spawn", simulator, "log", "show", "--last", "21m",
                  "--style", "compact", "--predicate",
                  'process == "Runner" OR eventMessage CONTAINS "Runner"'],
                 stdout=output, stderr=subprocess.STDOUT, timeout=15,

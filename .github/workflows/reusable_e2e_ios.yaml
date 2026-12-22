@@ -457,7 +457,7 @@ jobs:
           logs = temp / "firestore-ios"
           logs.mkdir(exist_ok=True)
           reports = Path.home() / "Library/Logs/DiagnosticReports"
-          processes = ("Runner", "SpringBoard", "launchd_sim", "backboardd", "CoreSimulator")
+          processes = ("Runner", "SpringBoard", "launchd_sim", "backboardd", "CoreSimulator", "com.apple.CoreSimulator")
           recent = []
           for report in reports.glob("*.ips"):
               if report.name.startswith(processes) and not report.is_symlink() and report.is_file():

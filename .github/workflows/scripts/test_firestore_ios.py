@@ -41,7 +41,17 @@ with report.open('w') as f:
     if sys.argv[1] == 'slow-retry':
         time.sleep(1.4)
     emit('testDone', hidden=True, result='success', skipped=False)
-    emit('testStart', test={'groupIDs': [2]})
+    emit('group', group={'id': 2, 'name': 'cloud_firestore'})
+    if mode in ('setup-hang', 'setup-fail'):
+        emit('testStart', test={'groupIDs': [2], 'name': 'cloud_firestore (setUpAll)'})
+        if mode == 'setup-hang':
+            time.sleep(30)
+        emit('testDone', hidden=False, result='error', skipped=False)
+        emit('testStart', test={'groupIDs': [2], 'name': 'cloud_firestore (tearDownAll)'})
+        emit('testDone', hidden=True, result='success', skipped=False)
+        emit('done', success=False)
+        sys.exit(1)
+    emit('testStart', test={'groupIDs': [2], 'name': 'cloud_firestore example'})
     if mode == 'recovered':
         emit('error', testID=3)
     if mode == 'slow':
@@ -74,6 +84,11 @@ class FirestoreIOS(unittest.TestCase):
 
     def test_launch_retry(self):
         for mode in ['shutdown', 'silent', 'hang', 'build-stall', 'early-exit', 'build-error']:
+            with self.subTest(mode=mode):
+                self.check_run(mode, 0, attempts=2)
+
+    def test_retry_before_first_test_including_group_hooks(self):
+        for mode in ('setup-hang', 'setup-fail'):
             with self.subTest(mode=mode):
                 self.check_run(mode, 0, attempts=2)
 
