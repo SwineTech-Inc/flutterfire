@@ -194,7 +194,7 @@ void main() {
             'message': 'Some requested document was not found.',
           },
         ),
-        plugin: 'firebase_firestore',
+        plugin: 'cloud_firestore',
       );
 
       expect(exception.code, 'not-found');
@@ -214,7 +214,7 @@ void main() {
             'message': 'Some requested document was not found.',
           },
         ),
-        plugin: 'firebase_firestore',
+        plugin: 'cloud_firestore',
       );
 
       expect(exception.code, 'not-found');

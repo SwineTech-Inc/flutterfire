@@ -74,6 +74,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/dart-tests"
           flutter test --file-reporter="json:$RUNNER_TEMP/dart-tests/cloud_firestore_platform_interface.json"
+      - name: Test cloud_firestore
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        working-directory: packages/cloud_firestore/cloud_firestore
+        run: |
+          mkdir -p "$RUNNER_TEMP/dart-tests"
+          flutter test --file-reporter="json:$RUNNER_TEMP/dart-tests/cloud_firestore.json"
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
