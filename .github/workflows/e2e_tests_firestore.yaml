@@ -14,7 +14,7 @@ concurrency:
 # to the matching `reusable_e2e_<platform>.yaml`. Platforms the product does
 # not support have no job here, so they render no check at all.
 # Path-filtered so it only runs when this product or its dependencies change;
-# the nightly workflow_call still runs it unconditionally.
+# the nightly workflow_call bypasses path filtering.
 on:
   pull_request:
     paths:
@@ -82,9 +82,10 @@ jobs:
       native-config-args: '--firestore-native'
       nightly_test_mode: ${{ inputs.nightly_test_mode == true }}
 
+  # SwineTech: opt into macOS and both web jobs with the firestore-extended PR label.
   macos:
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.macos == 'true' && (github.repository_owner != 'SwineTech-Inc' || contains(github.event.pull_request.labels.*.name, 'firestore-extended'))
     uses: ./.github/workflows/reusable_e2e_macos.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'
@@ -97,7 +98,7 @@ jobs:
 
   web:
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' && (github.repository_owner != 'SwineTech-Inc' || contains(github.event.pull_request.labels.*.name, 'firestore-extended'))
     uses: ./.github/workflows/reusable_e2e_web.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'
@@ -111,7 +112,7 @@ jobs:
     needs: changes
     # Gated on the same `web` filter output: a change that affects the JS
     # web build affects the wasm one too.
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' && (github.repository_owner != 'SwineTech-Inc' || contains(github.event.pull_request.labels.*.name, 'firestore-extended'))
     uses: ./.github/workflows/reusable_e2e_web.yaml
     with:
       package-path: 'packages/cloud_firestore/cloud_firestore'

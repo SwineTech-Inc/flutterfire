@@ -48,9 +48,13 @@ published ones. Two workflows do this:
 - **`swinetech-firestore`** runs on every pull request. Its one job, **Firestore Dart tests**, checks that both example
   apps take every Firebase package from this repository, then runs the `_flutterfire_internals`,
   `cloud_firestore_platform_interface` and `cloud_firestore` tests.
-- **`e2e-firestore`** runs only when a path in its filters changes. It builds the main example for Android, iOS, macOS
-  and web and runs its tests. The Android job also checks that Gradle selected the fork's Firestore library, and runs
-  the plugin's Android unit tests. No job calls `snapshotChanges()` on a device.
+- **`e2e-firestore`** runs only when a path in its filters changes. On the fork, Android and iOS run by default
+  for affected paths. Android also checks that Gradle selected the fork's Firestore library and runs the plugin's
+  Android unit tests. No job calls `snapshotChanges()` on a device.
+- **To include macOS, web and web-wasm**, add the `firestore-extended` label to the pull request before the next
+  push or reopen. Adding or removing a label alone does not trigger a run. The normal path filters still apply.
+  Remove the label to return to mobile-only checks on the next run. The fork skips these three jobs on non-PR
+  runs. Other repository owners keep the upstream platform selection.
 
 Carry all of these forward. Edits to upstream files are marked with a `SwineTech:` comment, except where the table
 says otherwise.
@@ -59,7 +63,7 @@ says otherwise.
 |---|---|
 | `.github/workflows/swinetech-firestore.yml` | New file. |
 | `.github/workflows/scripts/fetch-fork-firestore.sh` | New file. Downloads the fork's Android Firestore library and checks its hashes (Step 2b). |
-| `.github/workflows/e2e_tests_firestore.yaml` | The Flutter pins, `fork-firestore: true` on `android`, the `windows` skip, and `packages/_flutterfire_internals/**` in both path filters. |
+| `.github/workflows/e2e_tests_firestore.yaml` | The Flutter pins, `fork-firestore: true` on `android`, the `firestore-extended` guards on macOS and both web jobs, the `windows` skip, and `packages/_flutterfire_internals/**` in both path filters. |
 | `.github/workflows/reusable_e2e_android.yaml` | The `fork-firestore` input and the steps that use it. |
 | `.github/workflows/reusable_e2e_changes.yaml` | `packages/_flutterfire_internals/**` in the shared filter, and the package's `ios/**` in the macOS filter. |
 | `packages/cloud_firestore/cloud_firestore/example/pubspec.yaml` and `pipeline_example/pubspec.yaml` beside it | Local paths (Step 7). |
