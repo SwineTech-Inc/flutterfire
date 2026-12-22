@@ -251,7 +251,7 @@ jobs:
           fi
           exit $BUILD_EXIT
       - name: Install Cloud Functions dependencies
-        if: inputs.use-firebase-emulators
+        if: inputs.use-firebase-emulators && !inputs.fork-firestore
         # `firebase emulators:exec` does not install these itself (the old
         # start-firebase-emulator.sh wrapper did); without them the functions
         # emulator fails to load the function definitions.
@@ -262,6 +262,9 @@ jobs:
         with:
           # List of available simulators: https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md#installed-simulators
           model: "iPhone 17"
+          # SwineTech: the hosted VM is disposable. The action's post-job
+          # simctl shutdown has no timeout and can outlive the test itself.
+          shutdown_after_job: ${{ !(inputs.fork-firestore && inputs.use-firebase-emulators && runner.environment == 'github-hosted') }}
       - name: Ensure Simulator Ready
         timeout-minutes: 13
         env:
@@ -350,8 +353,13 @@ jobs:
           )
           # SwineTech: keep the upstream command intact for other callers.
           if [ "$FORK_FIRESTORE" = true ]; then
+            # This suite uses only Firestore. Avoid starting the other JVMs
+            # and Functions workers while Xcode and the simulator are running.
+            echo "Starting Firestore on $RUNNER_ENVIRONMENT at $(date -u)"
+            touch "$RUNNER_TEMP/firestore-ios-started"
             # shellcheck disable=SC2016 # Expand in the emulator child shell.
             TEST_COMMAND='cd "$GITHUB_WORKSPACE/$PACKAGE_PATH/example" && exec python3 -u "$GITHUB_WORKSPACE/.github/workflows/scripts/firestore_ios.py"'
+            exec firebase emulators:exec --only firestore --project flutterfire-e2e-tests "$TEST_COMMAND"
           fi
           # `emulators:exec` boots the suite, runs the command and tears the suite
           # down, exiting with the selected test command's exit code.
@@ -422,10 +430,39 @@ jobs:
             echo "All $PASSED tests passed; tolerating flutter test exit $FT_EXIT (simulator foreground quirk)."
           fi
           exit 0
-      # SwineTech: preserve the launch logs even if cleanup or crash reporting stalls.
+      # SwineTech: avoid the full host dump. Keep recent app crash evidence
+      # even when a retry recovered or Flutter lost the device during a test.
+      - name: Collect Firestore iOS crash reports
+        if: always() && inputs.fork-firestore && inputs.use-firebase-emulators && steps.emulator-tests.outcome != 'skipped'
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          start = (temp / "firestore-ios-started").stat().st_mtime
+          logs = temp / "firestore-ios"
+          logs.mkdir(exist_ok=True)
+          reports = Path.home() / "Library/Logs/DiagnosticReports"
+          processes = ("Runner", "SpringBoard", "launchd_sim", "backboardd", "CoreSimulator")
+          recent = []
+          for report in reports.glob("*.ips"):
+              if report.name.startswith(processes) and not report.is_symlink() and report.is_file():
+                  modified = report.stat().st_mtime
+                  if modified >= start:
+                      recent.append((report.name.startswith("Runner"), modified, report))
+          for index, (_, _, report) in enumerate(sorted(recent, reverse=True)[:2]):
+              with report.open("rb") as source:
+                  excerpt = source.read(20000)
+              (logs / f"crash-{index}.ips.txt").write_bytes(excerpt)
+              print(f"{report.name}: {excerpt[:1500]!r}")
+          PYTHON
       - name: Upload Firestore iOS diagnostics
         if: always() && inputs.fork-firestore && inputs.use-firebase-emulators && steps.emulator-tests.outcome != 'skipped'
         timeout-minutes: 2
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: firestore-ios-${{ github.run_attempt }}
@@ -436,7 +473,7 @@ jobs:
         # The recurring "Unable to start the app on the device" launch failures
         # give the Flutter tool nothing to print; simulator app crashes land in
         # the host's crash reporter with the real reason. Only runs on failure.
-        if: failure()
+        if: failure() && !(inputs.fork-firestore && inputs.use-firebase-emulators)
         run: |
           found=0
           while IFS= read -r report; do
@@ -449,7 +486,8 @@ jobs:
           [ "$found" -eq 1 ] || echo "No crash reports in the last two hours."
       - name: Save Firebase Emulator Cache
         # Branches can read main cache but main cannot read branch cache. Avoid LRU eviction with main-only cache.
-        if: ${{ inputs.use-firebase-emulators && github.ref == 'refs/heads/main' }}
+        # SwineTech: never save a partial suite under the shared cache key.
+        if: ${{ inputs.use-firebase-emulators && !inputs.fork-firestore && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         continue-on-error: true
         with:

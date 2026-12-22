@@ -57,9 +57,10 @@ published ones. Two workflows do this:
   runs. Other repository owners keep the upstream platform selection.
 - **Firestore iOS on the fork.** Allow five minutes to start a real test, pausing for Xcode and restarting
   the timer when the build completes. Retry a stalled launch once. Both attempts, including builds, share
-  15 minutes. A test failure or incomplete suite fails the check. For diagnosis,
-  download the `firestore-ios-<run attempt>` artifact within seven days. It contains a console log and the Flutter
-  JSON report for each attempt that produced one, plus available simulator logs for launch failures.
+  15 minutes. A test failure or incomplete suite fails the check. This job starts only the Firestore emulator.
+  GitHub-hosted runners skip simulator shutdown because GitHub discards the VM. Self-hosted runners retain it.
+  When available, the `firestore-ios-<run attempt>` artifact retains attempt logs, Flutter JSON reports,
+  launch diagnostics and up to two recent crash excerpts for seven days. Diagnostic failures do not change the test verdict.
 
 Carry all of these forward. Edits to upstream files are marked with a `SwineTech:` comment, except where the table
 says otherwise.
